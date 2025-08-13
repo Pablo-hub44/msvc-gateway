@@ -1,0 +1,104 @@
+resilience4j: #tambien se puede configurar el circuit breaker aqui en los .yml,se aplicaria esto por sobre el que pusimos en el appconfig, los yml tienen mas importancia
+  circuitbreaker:
+    configs:
+      defecto:
+        sliding-window-size: 6   
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        permitted-number-of-calls-in-half-open-state: 4
+        slow-call-duration-threshold: 3s #llamada lenta
+        slow-call-rate-threshold: 50
+    instances:
+      products:   #el nombre que le pusimos
+        base-config: defecto
+  timelimiter:
+    configs:
+      defecto:
+       timeout-duration: 4s #el timeout
+    instances:
+      products:
+        base-config: defecto
+       
+
+
+spring:
+ security:
+  oauth2:
+   resourceserver: #configuracion de nuestro servidor de recursos
+    jwt:
+     issuer-uri: http://127.0.0.1:9100
+   client:
+    registration:
+     client-app:
+      provider: spring
+      client-id: gateway-app
+      client-secret: 12345
+      authorization-grant-type: authorization_code #tipo de autorizacion
+      redirect-uri: "http://127.0.0.1:8090/authorized" #redireccion
+      scope: #permisos
+       - openid
+       - profile
+       # - write
+       # - read
+      client-name: client-app
+    provider:
+     spring:
+      issuer-uri: http://127.0.0.1:9100
+     
+ cloud:
+   gateway:
+    routes:
+    - id: msvc-oauth
+      uri: lb://msvc-oauth
+      predicates: #condiciones (tiene q cumplir con q sea y tenga estos datos para que funcione)
+      - Path=/api/security/** #indicamos que el path visible que se va a redirigir desde el gateway
+      filters: #filtros que se pueden aplicar a la redireccion
+      - StripPrefix=2 #elimina el prefijo /api/users son 2 para indirectamente dejar la ruta real
+      - SetResponseHeader=Content-Type, application/json
+    
+    - id: msvc-users 
+      uri: lb://MSVC-USERS
+      predicates: #condiciones (tiene q cumplir con q sea y tenga estos datos para que funcione)
+      - Path=/api/users/** #indicamos que el path visible que se va a redirigir desde el gateway
+      #- Method=GET, POST
+      #- Query=color, morado #seria un param request
+      #- Cookie=color, gris #pasar datos cookie clave valor
+      #- Header=Content-Type, application/json
+      filters: #filtros que se pueden aplicar a la redireccion
+      - StripPrefix=2 #elimina el prefijo /api/users son 2 para indirectamente dejar la ruta real
+      - SetResponseHeader=Content-Type, application/json
+      
+    - id: msvc-products
+      uri: lb://msvc-products/v1/products  #la ruta real pero oculta
+      predicates: #condiciones (tiene q cumplir con q sea y tenga estos datos para que funcione)
+      - Path=/api/products/** #indicamos que el path visible que se va a redirigir desde el gateway
+      - Header=token, 12345 #podemos asignar mas propiedades en predicates, tambien se puede poner espresiones regulares en todos los predicates ejem \d+
+      #- Method=GET, POST
+      #- Query=color, morado #seria un param request
+      #- Cookie=color, gris #pasar datos cookie clave valor
+      - Header=Content-Type, application/json
+      filters: #filtros que se pueden aplicar a la redireccion
+      #primera manera - CircuitBreaker=products  #el nombre de la configuracion que hicimos arriba del circuitBreaker
+      #segunda manera
+      - name: CircuitBreaker
+        args: 
+          name: products
+          statusCodes: 500 #ejem 500,404,300
+          fallbackUri: forward:/api/items/5 #redirigimos a otro servicio
+      - RewritePath=/api/products/(?<segment>.*), /v1/products/${segment}  #Reescribe la ruta por completo, lo que permite modificar tanto el prefijo como los segmentos restantes, lo cual es más adecuado cuando necesitas ajustar varias partes del path, como agregar /v1/products
+      - name: SampleCookie
+        args: #ponemos nuestras propiedades y lo sque serian sus valores desde aqui :O
+          message: "Hola mensaje personalizado para productos"
+          name: "user"
+          value: "Juan"
+      
+    - id: mscv-items
+      uri: lb://msvc-items  #la ruta real al back pero oculta 
+      predicates: #condiciones
+      - Path=/api/items/**    #parh desde el gateway
+      filters: 
+      - StripPrefix=2 #elimina el prefijo /api/products son 2 para indirectamente dejar la ruta real
+      #- AddRequestHeader=token-request, abcjsdjfdsj #podemos agregar datos en la peticion o en la response :o
+      #- AddResponseHeader=token-response, 223232323 #agregar un dato a la response en la cabecera
+      #- AddRequestParameter=name, Pablo   #agregar un dato en la misma request xD
+      - SetResponseHeader=Content-Type, text/plain
